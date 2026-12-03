@@ -160,6 +160,30 @@
     </section>
 
     <section>
+      <h2>Home Assistant</h2>
+      <div class="row">
+        <label for="haUrl">URL</label>
+        <input id="haUrl" type="text" placeholder="optional, e.g. http://homeassistant.local:8123" autocomplete="off" />
+      </div>
+      <div class="row">
+        <label for="haToken">Long-lived access token</label>
+        <div class="inline">
+          <input id="haToken" type="password" placeholder="Paste a token" autocomplete="off" />
+          <button id="haTokenPage" class="ghost" type="button">Create…</button>
+        </div>
+        <span class="hint" id="haTokenHint">Create one in Home Assistant under your profile, then Security.</span>
+      </div>
+      <label class="check" id="haSelfSignedRow">
+        <input id="haSelfSigned" type="checkbox" />
+        <span class="check-text">Allow self-signed certificate</span>
+      </label>
+      <div class="row">
+        <span class="hint" id="haButtonsHint"></span>
+        <div><button id="haTest" class="ghost" type="button">Test Home Assistant</button></div>
+      </div>
+    </section>
+
+    <section>
       <h2>Updates</h2>
       <label class="check">
         <input id="autoUpdate" type="checkbox" />

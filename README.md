@@ -33,6 +33,7 @@
 - Pause pop-ups for 30 minutes, 1, 3 or 6 hours, or the rest of the day
 - Global keyboard shortcut (default `Ctrl+Alt+Z`) opens a live view of one camera or a grid of several, on demand
 - Scroll to zoom and drag to pan; Ctrl + scroll to resize the pop-up or live view
+- Optional Home Assistant buttons on a camera's pop-up, such as one that opens the gate, with the gate's open or closed state
 - Frameless, always-on-top, translucent card that slides in and out, placed anywhere on screen and matched to the camera's aspect ratio
 - Cross-platform: macOS and Windows
 - Connects to your existing MQTT broker and Frigate, no server-side change
@@ -89,6 +90,7 @@ Edit `config.json`:
 | `margin` | Distance from the screen edge, in pixels |
 | `width`, `height` | Overlay size in pixels |
 | `dismissSeconds` | Seconds to keep the card after the event ends |
+| `homeAssistant` | Home Assistant URL, token and pop-up buttons per camera (optional, see [Home Assistant buttons](#home-assistant-buttons)) |
 
 When packaged, `config.json` is read from the app's user data folder (use the
 **Open config folder** menu item to locate it).
@@ -167,6 +169,59 @@ The shortcut is global, so while Peek runs it takes that key combination away
 from every other app. On keyboard layouts where `Ctrl+Alt` acts as `AltGr`,
 `Ctrl+Alt+Z` may type a character (for example `ż` on Polish layouts); pick
 another combination if so.
+
+### Home Assistant buttons
+
+Put small buttons on a camera's pop-up that run a Home Assistant action, such
+as opening the gate the camera looks at.
+
+1. In **Settings…** under **Home Assistant**, enter your Home Assistant URL.
+   Click **Create…** to open the page where Home Assistant makes long-lived
+   access tokens (your profile, then **Security**), create one and paste it.
+   Click **Test Home Assistant** to check it.
+2. With Settings closed, add buttons to `config.json` (**Open config folder** in
+   the tray menu) under the Frigate camera name, then restart Peek:
+
+```json
+"homeAssistant": {
+  "url": "http://homeassistant.local:8123",
+  "buttons": {
+    "wishbone-gate": [
+      { "entity": "switch.wishbone_gate", "label": "Gate", "action": "switch.turn_on", "stateEntity": "binary_sensor.gate_status" },
+      { "entity": "cover.garage_door", "label": "Garage", "action": "cover.open_cover", "stateEntity": "binary_sensor.garage_door_input" }
+    ]
+  }
+}
+```
+
+| Button field | Description |
+| --- | --- |
+| `entity` | The entity to act on, e.g. `switch.wishbone_gate` (required) |
+| `label` | Text on the button. Defaults to the entity's name |
+| `icon` | An emoji. Defaults to one that fits the entity |
+| `action` | The action to run, e.g. `switch.turn_on`. Defaults to toggle for switches, lights and covers, press for buttons, turn on for scripts and scenes, and lock or unlock for locks |
+| `stateEntity` | An entity whose state the button shows, such as a gate sensor, when `entity` itself doesn't follow the gate |
+| `data` | Extra data for the action, e.g. `{ "position": 50 }` |
+| `confirm` | `true` to need a second click within 3 seconds |
+
+A gate or garage opener that pulses a relay reads "off" again a second later,
+so give it `switch.turn_on` (or `cover.open_cover`) and point `stateEntity` at
+the sensor that knows whether the gate is open.
+
+- The buttons show on that camera's pop-ups, and on its tile in the live view.
+- Each button shows its state, such as Open, Closed, On or Locked, and turns
+  amber while open or on. After a press it says Opening… or Closing… until the
+  sensor changes.
+- Clicks in the first 0.7 seconds after a pop-up appears are ignored, so a click
+  meant for the window below can't open the gate, and a button rests for
+  3 seconds after each press.
+- A press restarts the dismiss countdown, so you can watch the gate open.
+- A failed press turns the button red. Hover over it for the reason; `peek.log`
+  has the details.
+- Peek reads states only while buttons are on screen. On Windows the token is
+  stored encrypted with your Windows login. A token can run any action your
+  Home Assistant user can, so keep it private; revoke it on the same Security
+  page.
 
 ### Zoom and resize
 

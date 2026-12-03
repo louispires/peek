@@ -184,6 +184,15 @@ select {
   gap: 8px;
 }
 
+.inline {
+  display: flex;
+  gap: 8px;
+}
+
+.inline input {
+  flex: 1;
+}
+
 .hotkey input {
   flex: 1;
   cursor: pointer;

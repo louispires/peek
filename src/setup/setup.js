@@ -21,7 +21,10 @@ const fields = {
   dynamicSize: el('dynamicSize'),
   dismissOnStationary: el('dismissOnStationary'),
   dismiss: el('dismiss'),
-  clickAction: el('clickAction')
+  clickAction: el('clickAction'),
+  haUrl: el('haUrl'),
+  haToken: el('haToken'),
+  haSelfSigned: el('haSelfSigned')
 }
 const statusEl = el('status')
 const testBtn = el('test')
@@ -98,12 +101,55 @@ function buildConfig() {
     delete cfg.frigateAllowSelfSigned
   }
 
+  const ha = buildHomeAssistant()
+  if (ha) cfg.homeAssistant = ha
+  else delete cfg.homeAssistant
+
   return cfg
+}
+
+// Accepts a link to any Home Assistant page and keeps only the address.
+function normalizeHaUrl(value) {
+  const text = value.trim()
+  if (!text) return ''
+  try {
+    return new URL(/^\w+:\/\//.test(text) ? text : 'http://' + text).origin
+  } catch (err) {
+    return text
+  }
+}
+
+function buildHomeAssistant() {
+  const ha = Object.assign({}, base.homeAssistant)
+  const url = normalizeHaUrl(fields.haUrl.value)
+  const token = fields.haToken.value.trim()
+  if (url) {
+    ha.url = url
+    if (token) {
+      ha.token = token
+      delete ha.tokenEncrypted
+    }
+    if (/^https:/i.test(url) && fields.haSelfSigned.checked) ha.allowSelfSigned = true
+    else delete ha.allowSelfSigned
+  } else {
+    delete ha.url
+    delete ha.token
+    delete ha.tokenEncrypted
+    delete ha.allowSelfSigned
+  }
+  return Object.keys(ha).length ? ha : null
+}
+
+function hasSavedHaToken() {
+  const ha = base.homeAssistant
+  return !!(ha && (ha.tokenEncrypted || (typeof ha.token === 'string' && ha.token.trim())))
 }
 
 function updateSelfSignedRow() {
   const row = el('selfSignedRow')
   if (row) row.style.display = fields.frigateHttps.checked ? '' : 'none'
+  const haRow = el('haSelfSignedRow')
+  if (haRow) haRow.style.display = /^https:/i.test(normalizeHaUrl(fields.haUrl.value)) ? '' : 'none'
 }
 
 function setStatus(kind, text) {
@@ -399,9 +445,39 @@ async function init() {
     fields.mqttUser.value = m.user
     fields.mqttPass.value = m.pass
     fields.corner.value = existing.corner || 'top-right'
+    const ha = existing.homeAssistant || {}
+    fields.haUrl.value = ha.url || ''
+    fields.haSelfSigned.checked = !!ha.allowSelfSigned
   }
+  if (hasSavedHaToken()) fields.haToken.placeholder = 'Saved. Paste a new one to replace it'
+  el('haTokenHint').textContent = 'Create one in Home Assistant under your profile, then Security. ' +
+    (platform === 'win32'
+      ? 'Peek keeps it encrypted with your Windows login.'
+      : 'Peek stores it in its config file, like your other passwords.')
+  const buttons = (p && p.haButtons) || []
+  el('haButtonsHint').textContent = buttons.length
+    ? 'Buttons: ' + buttons.map(b => `${b.camera} (${b.count})`).join(', ') + '. Change them in config.json for now.'
+    : 'Pop-up buttons are set per camera in config.json for now. See the README.'
   updateSelfSignedRow()
 }
+
+el('haTest').addEventListener('click', async () => {
+  const url = normalizeHaUrl(fields.haUrl.value)
+  if (!url) {
+    setStatus('err', 'Enter the Home Assistant URL first.')
+    return
+  }
+  setStatus('busy', 'Connecting to Home Assistant…')
+  el('haTest').disabled = true
+  const result = await window.setup.testHa({ url, token: fields.haToken.value.trim(), allowSelfSigned: fields.haSelfSigned.checked })
+  el('haTest').disabled = false
+  if (result.ok) setStatus('ok', result.detail)
+  else setStatus('err', result.error || 'Could not connect to Home Assistant.')
+})
+
+el('haTokenPage').addEventListener('click', () => window.setup.openHaTokenPage(normalizeHaUrl(fields.haUrl.value)))
+
+fields.haUrl.addEventListener('input', updateSelfSignedRow)
 
 testBtn.addEventListener('click', async () => {
   if (!valid()) {
