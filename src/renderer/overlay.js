@@ -35,6 +35,7 @@ const placementEl = document.getElementById('placement')
 const placementLock = document.getElementById('placement-lock')
 const placementCancel = document.getElementById('placement-cancel')
 const gridEl = document.getElementById('grid')
+const actionsEl = document.getElementById('actions')
 
 const activeEvents = new Map()
 const colorMap = new Map()
@@ -56,6 +57,9 @@ let liveTiles = []
 let menuOpen = false
 let pendingDismiss = 0
 let dismissSeconds = 0
+let haActive = false
+let haShownAt = 0
+let haButtons = []
 
 const STREAM_TIMEOUT_MS = 8000
 const MAX_ZOOM = 8
@@ -63,6 +67,14 @@ const ZOOM_RATE = 0.0015
 const RESIZE_RATE = 0.001
 const DRAG_THRESHOLD_PX = 4
 const DBLCLICK_WAIT_MS = 250
+// A pop-up can slide in under the mouse, so a click meant for the window below must not
+// open the gate. After a press a button rests, because a second pulse stops most gates.
+const HA_GUARD_MS = 700
+const HA_COOLDOWN_MS = 3000
+const HA_CONFIRM_MS = 3000
+const HA_RESULT_MS = 1500
+const HA_ERROR_MS = 4000
+const HA_TRANSITION_MS = 30000
 
 function createZoom(el) {
   let scale = 1
@@ -381,6 +393,154 @@ function buildTile(camera, muted) {
   return tile
 }
 
+function clearActions() {
+  for (const b of haButtons) {
+    clearTimeout(b.armTimer)
+    clearTimeout(b.flashTimer)
+    clearTimeout(b.cooldownTimer)
+    clearTimeout(b.transitionTimer)
+  }
+  haButtons = []
+  haActive = false
+  actionsEl.innerHTML = ''
+  actionsEl.classList.add('hidden')
+}
+
+function addActions(container, camera, buttons) {
+  if (!camera || !Array.isArray(buttons) || !buttons.length) return
+  haActive = true
+  haShownAt = Date.now()
+  for (const spec of buttons) {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = 'ha-btn'
+    const icon = document.createElement('span')
+    icon.className = 'ha-icon'
+    icon.textContent = spec.icon || ''
+    const label = document.createElement('span')
+    label.className = 'ha-label'
+    label.textContent = spec.label
+    const stateEl = document.createElement('span')
+    stateEl.className = 'ha-state'
+    const dot = document.createElement('span')
+    dot.className = 'ha-dot'
+    const text = document.createElement('span')
+    text.className = 'ha-text'
+    stateEl.append(dot, text)
+    el.append(icon, label, stateEl)
+    const b = {
+      camera,
+      id: spec.id,
+      label: spec.label,
+      confirm: !!spec.confirm,
+      el,
+      text,
+      state: null,
+      error: null,
+      busy: false,
+      armed: false,
+      flash: null,
+      transition: null,
+      cooldownUntil: 0,
+      armTimer: null,
+      flashTimer: null,
+      cooldownTimer: null,
+      transitionTimer: null
+    }
+    haButtons.push(b)
+    container.appendChild(el)
+    updateAction(b)
+  }
+  container.classList.remove('hidden')
+}
+
+// In a live view grid each tile carries its own camera's buttons.
+function addTileActions(tile) {
+  const buttons = tile.camera.buttons
+  if (!Array.isArray(buttons) || !buttons.length) return
+  const box = document.createElement('div')
+  box.className = 'tile-actions'
+  wireActions(box)
+  tile.el.appendChild(box)
+  addActions(box, tile.camera.id, buttons)
+}
+
+function updateAction(b) {
+  const s = b.state || {}
+  let text = s.text || ''
+  if (b.transition) text = b.transition.text
+  if (b.armed) text = 'Click again'
+  if (b.flash === 'err') text = 'Failed'
+  b.text.textContent = text
+  const cls = b.el.classList
+  cls.toggle('has-state', !!text)
+  cls.toggle('kind-door', s.kind === 'door')
+  cls.toggle('kind-lock', s.kind === 'lock')
+  cls.toggle('active', s.active === true || !!b.transition)
+  cls.toggle('unavailable', s.available === false)
+  cls.toggle('pending', b.busy)
+  cls.toggle('armed', b.armed)
+  cls.toggle('ok', b.flash === 'ok')
+  cls.toggle('err', b.flash === 'err')
+  cls.toggle('cooldown', !b.busy && b.cooldownUntil > Date.now())
+  const problem = b.error || s.error
+  b.el.title = problem ? `${b.label}: ${problem}` : (s.text ? `${b.label}: ${s.text}` : b.label)
+}
+
+function flashAction(b, kind, ms) {
+  b.flash = kind
+  clearTimeout(b.flashTimer)
+  b.flashTimer = setTimeout(() => {
+    b.flash = null
+    updateAction(b)
+  }, ms)
+  updateAction(b)
+}
+
+// The button says Opening or Closing until the state sensor flips, so a gate that
+// ignored the pulse is easy to spot.
+function startTransition(b, wasOpen) {
+  b.transition = { from: wasOpen, text: wasOpen ? 'Closing…' : 'Opening…' }
+  clearTimeout(b.transitionTimer)
+  b.transitionTimer = setTimeout(() => {
+    b.transition = null
+    updateAction(b)
+  }, HA_TRANSITION_MS)
+  updateAction(b)
+}
+
+function extendDismiss() {
+  if (dismissTimer) scheduleDismiss(dismissSeconds)
+}
+
+async function pressAction(b) {
+  const wasOpen = b.state && b.state.kind === 'door' && typeof b.state.active === 'boolean' ? b.state.active : null
+  b.busy = true
+  b.error = null
+  b.flash = null
+  updateAction(b)
+  extendDismiss()
+  let result
+  try {
+    result = await window.overlay.haPress(b.camera, b.id)
+  } catch (err) {
+    result = { error: 'Peek could not send the press.' }
+  }
+  if (!haButtons.includes(b)) return
+  b.busy = false
+  b.cooldownUntil = Date.now() + HA_COOLDOWN_MS
+  clearTimeout(b.cooldownTimer)
+  b.cooldownTimer = setTimeout(() => updateAction(b), HA_COOLDOWN_MS)
+  if (result && result.ok) {
+    flashAction(b, 'ok', HA_RESULT_MS)
+    if (wasOpen !== null) startTransition(b, wasOpen)
+  } else {
+    b.error = (result && result.error) || 'The press failed.'
+    flashAction(b, 'err', HA_ERROR_MS)
+  }
+  extendDismiss()
+}
+
 function showLive(data) {
   clearTimeout(dismissTimer)
   clearTimeout(hideTimer)
@@ -388,6 +548,7 @@ function showLive(data) {
   resetTimerBar()
   clearBoxes()
   stopStream()
+  clearActions()
   stopLive()
   videoZoom.reset()
   activeEvents.clear()
@@ -412,6 +573,9 @@ function showLive(data) {
     loadTilePoster(tile)
     startTileStream(tile)
   }
+
+  if (count === 1) addActions(actionsEl, data.cameras[0].id, data.cameras[0].buttons)
+  else liveTiles.forEach(addTileActions)
 
   card.classList.add('live')
   gridEl.classList.remove('hidden')
@@ -458,6 +622,8 @@ function show(event) {
 
   if (reuseCard) return
 
+  clearActions()
+  addActions(actionsEl, event.camera, event.buttons)
   videoZoom.reset()
   drawBoxes()
   posterFailed = false
@@ -484,11 +650,13 @@ function hide() {
   colorIndex = 0
   activeStreamUrl = null
   activeClickUrl = null
+  haActive = false
   card.classList.remove('clickable')
   card.classList.remove('show')
   clearTimeout(hideTimer)
   hideTimer = setTimeout(() => {
     hideTimer = null
+    clearActions()
     stopStream()
     stopLive()
     videoZoom.reset()
@@ -533,6 +701,7 @@ window.overlay.onLiveClose((opts) => {
   if (!card.classList.contains('live')) return
   clearTimeout(hideTimer)
   hideTimer = null
+  clearActions()
   stopLive()
   card.classList.remove('show')
   card.classList.add('hidden')
@@ -564,6 +733,53 @@ window.overlay.onReauth(() => {
 closeBtn.addEventListener('click', (e) => {
   e.stopPropagation()
   hide()
+})
+
+function onActionClick(e) {
+  e.stopPropagation()
+  const el = e.target.closest('.ha-btn')
+  const b = el && haButtons.find(x => x.el === el)
+  if (!b || !haActive) return
+  const now = Date.now()
+  if (now - haShownAt < HA_GUARD_MS || b.busy || now < b.cooldownUntil) return
+  if (b.state && b.state.available === false) return
+  if (b.confirm && !b.armed) {
+    b.armed = true
+    clearTimeout(b.armTimer)
+    b.armTimer = setTimeout(() => {
+      b.armed = false
+      updateAction(b)
+    }, HA_CONFIRM_MS)
+    updateAction(b)
+    extendDismiss()
+    return
+  }
+  b.armed = false
+  clearTimeout(b.armTimer)
+  pressAction(b)
+}
+
+// Clicks on a button must not reach the card, which would open Frigate, pan or reset zoom.
+function wireActions(container) {
+  container.addEventListener('click', onActionClick)
+  container.addEventListener('dblclick', (e) => e.stopPropagation())
+  container.addEventListener('pointerdown', (e) => e.stopPropagation())
+}
+
+wireActions(actionsEl)
+
+window.overlay.onHaState((data) => {
+  if (!data || !haActive || !Array.isArray(data.states)) return
+  for (const s of data.states) {
+    const b = haButtons.find(x => x.camera === data.camera && x.id === s.id)
+    if (!b) continue
+    b.state = s
+    if (b.transition && typeof s.active === 'boolean' && s.active !== b.transition.from) {
+      b.transition = null
+      clearTimeout(b.transitionTimer)
+    }
+    updateAction(b)
+  }
 })
 
 // Right-click shows the tray menu here, so its options are a click away without the taskbar.

@@ -15,5 +15,7 @@ contextBridge.exposeInMainWorld('overlay', {
   scaleBy: (factor) => ipcRenderer.send('overlay-scale', factor),
   onLiveOpen: (callback) => ipcRenderer.on('live-open', (event, data) => callback(data)),
   onDismiss: (callback) => ipcRenderer.on('overlay-dismiss', () => callback()),
-  onLiveClose: (callback) => ipcRenderer.on('live-close', (event, opts) => callback(opts || {}))
+  onLiveClose: (callback) => ipcRenderer.on('live-close', (event, opts) => callback(opts || {})),
+  haPress: (camera, id) => ipcRenderer.invoke('ha-press', camera, id),
+  onHaState: (callback) => ipcRenderer.on('ha-state', (event, data) => callback(data))
 })

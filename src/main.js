@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, shell, dialog, Notification, session, globalShortcut } = require('electron')
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, shell, dialog, Notification, session, globalShortcut, safeStorage } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -8,6 +8,7 @@ const { readConfig, saveConfig } = require('./config')
 const { readPrefs, writePrefs } = require('./prefs')
 const updater = require('./updater')
 const frigateAuth = require('./frigate-auth')
+const homeAssistant = require('./home-assistant')
 const { log } = require('./log')
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
@@ -53,6 +54,12 @@ let configRetryDelay = 0
 let hotkeyRetryTimer = null
 let overlayRecreateTimer = null
 let overlayRecreates = 0
+let haClient = null
+let haButtonMap = {}
+let haShown = null
+let haPollTimer = null
+let haPollSeq = 0
+let haLastError = null
 const knownCameras = new Set()
 const knownAudioLabels = new Set()
 const activeAudio = new Set()
@@ -70,6 +77,9 @@ const HOTKEY_RETRY_MS = 10000
 const HOTKEY_MAX_RETRIES = 30
 const OVERLAY_RECREATE_DELAY_MS = 2000
 const OVERLAY_MAX_RECREATES = 5
+const HA_POLL_MS = 2000
+const HA_PRESS_COOLDOWN_MS = 2500
+const HA_REFRESH_AFTER_PRESS_MS = 600
 const DEFAULT_LIVE_HOTKEY = 'CommandOrControl+Alt+Z'
 const MIN_SIZE_SCALE = 0.5
 const MAX_SIZE_SCALE = 3
@@ -317,6 +327,7 @@ function enterPlacement() {
     liveView = null
     win.webContents.send('live-close', { animate: false })
   }
+  hideHaButtons()
   placementMode = true
   positionWindow()
   win.setMovable(true)
@@ -429,6 +440,7 @@ function recreateOverlay() {
     win = null
     liveView = null
     placementMode = false
+    hideHaButtons()
     if (old && !old.isDestroyed()) old.destroy()
     createWindow()
     buildMenu()
@@ -674,9 +686,11 @@ function openLiveView() {
       name: prettyName(camera),
       streamUrl: streamUrl(camera),
       poster: prefs.snapshot ? snapshotUrl(camera) : null,
-      clickUrl: liveClickUrl(camera)
+      clickUrl: liveClickUrl(camera),
+      buttons: haButtonView(camera)
     }))
   })
+  showHaButtons(cameras)
 }
 
 function toggleLiveView() {
@@ -1071,6 +1085,152 @@ function createTray() {
   buildMenu()
 }
 
+// A Home Assistant token can open the gate, so on Windows it is kept encrypted with the
+// user's login. Elsewhere it is stored as typed, like the other passwords, because an
+// unsigned macOS build would ask for keychain access again after every update.
+function protectHaToken(cfg) {
+  const ha = cfg && cfg.homeAssistant
+  if (!ha || typeof ha.token !== 'string' || !ha.token.trim()) return false
+  if (process.platform !== 'win32' || !safeStorage.isEncryptionAvailable()) return false
+  ha.tokenEncrypted = safeStorage.encryptString(ha.token.trim()).toString('base64')
+  delete ha.token
+  return true
+}
+
+function haToken(ha) {
+  if (!ha) return null
+  if (typeof ha.tokenEncrypted === 'string' && ha.tokenEncrypted) {
+    try {
+      return safeStorage.decryptString(Buffer.from(ha.tokenEncrypted, 'base64'))
+    } catch (err) {
+      log('could not decrypt the Home Assistant token: ' + err.message)
+      return null
+    }
+  }
+  return typeof ha.token === 'string' && ha.token.trim() ? ha.token.trim() : null
+}
+
+function refreshHomeAssistant() {
+  hideHaButtons()
+  haClient = null
+  haButtonMap = {}
+  const ha = config && config.homeAssistant
+  if (!ha) return
+  const buttons = ha.buttons && typeof ha.buttons === 'object' ? ha.buttons : {}
+  let count = 0
+  for (const [camera, list] of Object.entries(buttons)) {
+    const normalized = homeAssistant.normalizeButtons(list)
+    const given = Array.isArray(list) ? list.length : 0
+    if (normalized.length < given) log('Home Assistant: skipped ' + (given - normalized.length) + ' invalid button(s) for ' + camera)
+    if (normalized.length) {
+      haButtonMap[camera] = normalized
+      count += normalized.length
+    }
+  }
+  const url = typeof ha.url === 'string' ? ha.url.trim() : ''
+  const token = url ? haToken(ha) : null
+  if (url && token) haClient = { url, token, allowSelfSigned: !!ha.allowSelfSigned }
+  if (count || url) {
+    log('Home Assistant: ' + count + ' button(s) on ' + Object.keys(haButtonMap).length + ' camera(s)' +
+      (haClient ? '' : url ? ', but no token yet' : ', but no URL yet'))
+  }
+}
+
+function haButtonsFor(camera) {
+  if (!haClient || !camera) return []
+  if (haButtonMap[camera]) return haButtonMap[camera]
+  const key = Object.keys(haButtonMap).find(k => k.toLowerCase() === String(camera).toLowerCase())
+  return key ? haButtonMap[key] : []
+}
+
+function haButtonView(camera) {
+  return haButtonsFor(camera).map((b, id) => ({ id, label: b.label, icon: b.icon, confirm: b.confirm }))
+}
+
+function showHaButtons(cameras) {
+  hideHaButtons()
+  const withButtons = cameras.filter(camera => haButtonsFor(camera).length)
+  if (!withButtons.length) return
+  haShown = { cameras: withButtons }
+  pollHaStates()
+}
+
+function hideHaButtons() {
+  clearTimeout(haPollTimer)
+  haPollTimer = null
+  haPollSeq++
+  haShown = null
+}
+
+function noteHaError(message) {
+  if (message === haLastError) return
+  if (message) log('Home Assistant: ' + message)
+  else if (haLastError) log('Home Assistant: states loading again')
+  haLastError = message
+}
+
+// States are read only while buttons are on screen, so nothing talks to Home Assistant
+// in the background.
+async function pollHaStates() {
+  clearTimeout(haPollTimer)
+  haPollTimer = null
+  const seq = ++haPollSeq
+  const shown = haShown
+  const client = haClient
+  if (!shown || !client) return
+  const all = shown.cameras.flatMap(camera => haButtonsFor(camera))
+  const ids = [...new Set(all.flatMap(b => b.stateEntity ? [b.entity, b.stateEntity] : [b.entity]))]
+  const states = {}
+  const errors = {}
+  await Promise.all(ids.map(id => homeAssistant.getState(client, id)
+    .then(state => { states[id] = state })
+    .catch(err => { errors[id] = err.message })))
+  if (seq !== haPollSeq || haShown !== shown) return
+  noteHaError(Object.values(errors)[0] || null)
+  for (const camera of shown.cameras) {
+    const view = haButtonsFor(camera).map((b, id) => Object.assign(
+      { id, error: errors[b.entity] || (b.stateEntity && errors[b.stateEntity]) || null },
+      homeAssistant.describeState(b, states[b.entity], b.stateEntity ? states[b.stateEntity] : null)
+    ))
+    if (win && !win.isDestroyed()) win.webContents.send('ha-state', { camera, states: view })
+  }
+  haPollTimer = setTimeout(pollHaStates, HA_POLL_MS)
+}
+
+// The overlay only sends which button of which camera was pressed. The entity and action
+// come from the config for a camera on screen, so the overlay page can't call anything else.
+async function pressHaButton(camera, id) {
+  const shown = haShown
+  const client = haClient
+  const onScreen = shown && client && shown.cameras.includes(camera)
+  const button = onScreen && Number.isInteger(id) ? haButtonsFor(camera)[id] : null
+  if (!button) return { error: 'This button is no longer available.' }
+  const now = Date.now()
+  if (now - (button.lastPress || 0) < HA_PRESS_COOLDOWN_MS) return { error: 'Pressed a moment ago.' }
+  button.lastPress = now
+  try {
+    const needsState = !button.action && button.entity.startsWith('lock.')
+    const state = needsState ? await homeAssistant.getState(client, button.entity) : null
+    const { domain, service } = homeAssistant.resolveAction(button, state)
+    await homeAssistant.callService(client, domain, service, Object.assign({ entity_id: button.entity }, button.data))
+    log('Home Assistant: ' + domain + '.' + service + ' ' + button.entity + ' from ' + camera)
+    setTimeout(() => {
+      if (haShown === shown) pollHaStates()
+    }, HA_REFRESH_AFTER_PRESS_MS)
+    return { ok: true }
+  } catch (err) {
+    log('Home Assistant: pressing ' + button.entity + ' failed: ' + err.message)
+    return { error: err.message }
+  }
+}
+
+function haButtonSummary() {
+  const buttons = (config && config.homeAssistant && config.homeAssistant.buttons) || {}
+  return Object.entries(buttons)
+    .map(([camera, list]) => ({ camera: prettyName(camera), count: homeAssistant.normalizeButtons(list).length }))
+    .filter(entry => entry.count > 0)
+}
+
 function handleEvent(data) {
   if (placementMode) return
   const after = data.after || data.before
@@ -1142,7 +1302,9 @@ function handleEvent(data) {
     sound: prefs.sound,
     dismiss: prefs.dismissSeconds,
     clickUrl: clickUrlForEvent(after.camera, after.id),
-    showAllObjectsInFrame: prefs.showAllObjectsInFrame !== false
+    showAllObjectsInFrame: prefs.showAllObjectsInFrame !== false,
+    camera: after.camera,
+    buttons: haButtonView(after.camera)
   }
 
   if (!win || win.isDestroyed()) return
@@ -1151,6 +1313,7 @@ function handleEvent(data) {
     setTimeout(() => logOverlayState('popup ' + after.camera + ' ' + after.label), 500)
   }
   win.webContents.send('frigate-event', event)
+  if (type === 'new') showHaButtons([after.camera])
 }
 
 function emitAudioEvent(type, camera, label) {
@@ -1176,11 +1339,14 @@ function emitAudioEvent(type, camera, label) {
     sound: prefs.sound,
     dismiss: prefs.dismissSeconds,
     clickUrl: clickUrlForEvent(camera, id),
-    showAllObjectsInFrame: prefs.showAllObjectsInFrame !== false
+    showAllObjectsInFrame: prefs.showAllObjectsInFrame !== false,
+    camera,
+    buttons: haButtonView(camera)
   }
 
   if (type === 'new') revealOverlay()
   win.webContents.send('frigate-event', event)
+  if (type === 'new') showHaButtons([camera])
 }
 
 function handleAudioState(camera, label, on) {
@@ -1355,6 +1521,8 @@ function startApp() {
   schedulePauseEnd()
   applyOpenAtLogin(prefs.openAtLogin)
   rememberPlacementDisplay()
+  if (protectHaToken(config)) saveConfig(config)
+  refreshHomeAssistant()
   log('displays: ' + screen.getAllDisplays().map(d => `${d.id} "${d.label}" ${d.bounds.width}x${d.bounds.height} at ${d.bounds.x},${d.bounds.y}`).join('; '))
   createWindow()
   createTray()
@@ -1648,7 +1816,12 @@ app.whenReady().then(() => {
 
   ipcMain.on('overlay-hide', () => {
     liveView = null
+    hideHaButtons()
     if (win && !win.isDestroyed()) win.hide()
+  })
+  ipcMain.handle('ha-press', (e, camera, id) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return { error: 'Not allowed.' }
+    return pressHaButton(camera, id)
   })
   ipcMain.on('overlay-menu', () => {
     if (!win || win.isDestroyed()) return
@@ -1697,6 +1870,7 @@ app.whenReady().then(() => {
       dynamicSize: p && p.dynamicSize !== false,
       dismissOnStationary: p && p.dismissOnStationary !== false,
       liveHotkey: p && typeof p.liveHotkey === 'string' ? p.liveHotkey : DEFAULT_LIVE_HOTKEY,
+      haButtons: haButtonSummary(),
       cameras,
       liveCameras,
       zones: appStarted
@@ -1716,6 +1890,7 @@ app.whenReady().then(() => {
     }
   })
   ipcMain.handle('setup-save', (e, cfg, opts) => {
+    protectHaToken(cfg)
     saveConfig(cfg)
     const wantUpdates = !!(opts && opts.autoUpdate)
     const wantDock = !!(opts && opts.showDock)
@@ -1754,6 +1929,7 @@ app.whenReady().then(() => {
         return { ok: true }
       }
       config = cfg
+      refreshHomeAssistant()
       if (process.platform === 'darwin' && app.dock) {
         if (wantDock) app.dock.show()
         else app.dock.hide()
@@ -1763,6 +1939,31 @@ app.whenReady().then(() => {
       if (wantUpdates && !wasUpdates) setTimeout(() => checkForUpdates(false), 1000)
     }
     return { ok: true }
+  })
+  ipcMain.handle('setup-test-ha', async (e, ha) => {
+    const url = ha && typeof ha.url === 'string' ? ha.url.trim() : ''
+    if (!url) return { ok: false, error: 'Enter the Home Assistant URL first.' }
+    const typed = ha && typeof ha.token === 'string' ? ha.token.trim() : ''
+    const token = typed || haToken((config || readConfig() || {}).homeAssistant)
+    if (!token) return { ok: false, error: 'Paste a long-lived access token first.' }
+    try {
+      const info = await homeAssistant.getConfig({ url, token, allowSelfSigned: !!(ha && ha.allowSelfSigned) })
+      const name = (info && info.location_name) || 'Home Assistant'
+      const version = info && info.version ? ' (Home Assistant ' + info.version + ')' : ''
+      return { ok: true, detail: 'Connected to ' + name + version + '.' }
+    } catch (err) {
+      return { ok: false, error: err.message }
+    }
+  })
+  // Opens where long-lived tokens are made: Profile, then Security. Without a URL yet,
+  // My Home Assistant forwards the browser to the instance it remembers.
+  ipcMain.on('setup-ha-token-page', (e, url) => {
+    let target = 'https://my.home-assistant.io/redirect/profile_security/'
+    try {
+      const u = new URL(url)
+      if (u.protocol === 'http:' || u.protocol === 'https:') target = u.origin + '/profile/security'
+    } catch (err) {}
+    shell.openExternal(target)
   })
   ipcMain.handle('setup-check-hotkey', (e, accelerator) => hotkeyAvailable(accelerator))
   ipcMain.on('setup-hotkey-capture', (e, capturing) => {

@@ -230,6 +230,142 @@ video {
   background: rgba(0, 0, 0, 0.6);
 }
 
+#actions {
+  position: absolute;
+  top: 46px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+}
+
+#actions.hidden {
+  display: none;
+}
+
+.tile-actions {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+}
+
+.ha-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 11px 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  outline: none;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.ha-btn:hover {
+  background: rgba(0, 0, 0, 0.65);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.ha-icon {
+  font-size: 14px;
+}
+
+.ha-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ha-state {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding-left: 7px;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.ha-btn.has-state .ha-state {
+  display: flex;
+}
+
+.ha-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.ha-btn.kind-door .ha-dot,
+.ha-btn.kind-lock .ha-dot {
+  background: #3ddc84;
+}
+
+.ha-btn.active {
+  border-color: rgba(252, 196, 25, 0.85);
+}
+
+.ha-btn.active .ha-dot {
+  background: #fcc419;
+}
+
+.ha-btn.pending {
+  cursor: progress;
+}
+
+.ha-btn.pending .ha-icon {
+  animation: ha-pulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes ha-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+.ha-btn.cooldown {
+  cursor: default;
+}
+
+.ha-btn.armed {
+  border-color: #fcc419;
+  background: rgba(252, 196, 25, 0.32);
+}
+
+.ha-btn.ok {
+  border-color: #3ddc84;
+  background: rgba(61, 220, 132, 0.3);
+}
+
+.ha-btn.err {
+  border-color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.32);
+}
+
+.ha-btn.unavailable {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 #detections {
   display: flex;
   flex-wrap: wrap;
