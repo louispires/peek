@@ -454,7 +454,8 @@ function addActions(container, camera, buttons) {
   container.classList.remove('hidden')
 }
 
-// In a live view grid each tile carries its own camera's buttons.
+// In a live view grid each tile carries its own camera's buttons, at its bottom right
+// like on a pop-up.
 function addTileActions(tile) {
   const buttons = tile.camera.buttons
   if (!Array.isArray(buttons) || !buttons.length) return
@@ -575,7 +576,7 @@ function showLive(data) {
   }
 
   if (count === 1) addActions(actionsEl, data.cameras[0].id, data.cameras[0].buttons)
-  else liveTiles.forEach(addTileActions)
+  else for (const tile of liveTiles) addTileActions(tile)
 
   card.classList.add('live')
   gridEl.classList.remove('hidden')
@@ -767,6 +768,13 @@ function wireActions(container) {
 }
 
 wireActions(actionsEl)
+
+// Keeps the pop-up's detections and info clear of the buttons as their width changes,
+// such as Closed becoming Opening…. A hidden #actions measures 0.
+new ResizeObserver(() => {
+  const width = actionsEl.offsetWidth
+  card.style.setProperty('--actions-w', width ? width + 12 + 'px' : '0px')
+}).observe(actionsEl)
 
 window.overlay.onHaState((data) => {
   if (!data || !haActive || !Array.isArray(data.states)) return
