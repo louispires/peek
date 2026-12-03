@@ -1,18 +1,23 @@
-## What's new in v0.7.2-louis.10
+## What's new in v0.7.2-louis.11
 
 A fork prerelease built on Peek v0.7.1, plus a few fork-only extras.
 
-**Home Assistant buttons on pop-ups** (new in this release)
+**Home Assistant buttons moved away from the close button** (new in this release)
+- On pop-ups and the single-camera live view, the buttons sat just under the close button, so a click meant to close the pop-up could open the gate. They now sit at the bottom right, with the detection on the left.
+- Live view grid tiles already had them at the bottom right, so every view now matches.
+- A long detection or zone list wraps before it reaches the buttons.
+
+### Earlier in this fork
+
+**Home Assistant buttons on pop-ups**
 - Put buttons on a camera's pop-up and on its live view tile that run a Home Assistant action, such as opening the gate the camera looks at.
 - Each button shows the state of what it controls, such as Open, Closed, On or Locked, from the entity itself or from a sensor you pick. After a press it says Opening… or Closing… until the sensor changes.
 - Add your Home Assistant URL and a long-lived token under Home Assistant in Settings, then add the buttons per camera in config.json. The README has an example.
 - Clicks in the first 0.7 seconds of a pop-up are ignored, so a click meant for the window below can't open the gate, and a button rests 3 seconds after each press. Add "confirm": true to a button to need a second click.
 - On Windows the token is stored encrypted with your Windows login.
 
-**Now based on Peek v0.7.1** (new in this release)
+**Now based on Peek v0.7.1**
 - Upstream released the fork's monitor, right-click menu, virtual desktop, Frigate retry and overlay rebuild fixes as Peek v0.7.1. The fork now sits on that release, and they work as before.
-
-### Earlier in this fork
 
 **Pop-ups and live view open in front on every virtual desktop**
 - With several Windows virtual desktops, the pop-up or live view could open hidden behind other windows on some desktops. The shortcut and pop-ups seemed to do nothing until Peek was restarted. They now always open in front, without taking focus.
