@@ -1,19 +1,26 @@
-## What's new in v0.7.1-louis.9
+## What's new in v0.7.2-louis.10
 
-A fork prerelease built on Peek v0.7.0, with the changes in casi-3/peek PRs #31 to #35 ahead of upstream merging them, plus a few fork-only extras.
+A fork prerelease built on Peek v0.7.1, plus a few fork-only extras.
 
-**Pop-ups and live view open in front on every virtual desktop** (new in this release)
+**Home Assistant buttons on pop-ups** (new in this release)
+- Put buttons on a camera's pop-up and on its live view tile that run a Home Assistant action, such as opening the gate the camera looks at.
+- Each button shows the state of what it controls, such as Open, Closed, On or Locked, from the entity itself or from a sensor you pick. After a press it says Opening… or Closing… until the sensor changes.
+- Add your Home Assistant URL and a long-lived token under Home Assistant in Settings, then add the buttons per camera in config.json. The README has an example.
+- Clicks in the first 0.7 seconds of a pop-up are ignored, so a click meant for the window below can't open the gate, and a button rests 3 seconds after each press. Add "confirm": true to a button to need a second click.
+- On Windows the token is stored encrypted with your Windows login.
+
+**Now based on Peek v0.7.1** (new in this release)
+- Upstream released the fork's monitor, right-click menu, virtual desktop, Frigate retry and overlay rebuild fixes as Peek v0.7.1. The fork now sits on that release, and they work as before.
+
+### Earlier in this fork
+
+**Pop-ups and live view open in front on every virtual desktop**
 - With several Windows virtual desktops, the pop-up or live view could open hidden behind other windows on some desktops. The shortcut and pop-ups seemed to do nothing until Peek was restarted. They now always open in front, without taking focus.
 - This was the real cause of the problem v0.6.1-louis.8 put down to sleep, so the sleep-specific changes from that release are removed.
 
-**Right-click menu** (new in this release)
+**Right-click menu**
 - Right-click a pop-up or the live view to open the same menu as the tray icon, without going to the taskbar.
 - A pop-up stays up while the menu is open and starts its countdown again once you close it.
-
-**Now based on Peek v0.7.0** (new in this release)
-- The fork now sits on top of the official v0.7.0 release, which includes the live view, zoom, zone and pause features first made here. They work as before.
-
-### Earlier in this fork
 
 **Keeps working after a restart**
 - If Frigate isn't reachable yet when Peek starts at login, it keeps trying instead of giving up.
