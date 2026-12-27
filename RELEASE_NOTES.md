@@ -1,13 +1,16 @@
-## What's new in v0.7.2-louis.11
+## What's new in v0.7.2-louis.12
 
 A fork prerelease built on Peek v0.7.1, plus a few fork-only extras.
 
-**Home Assistant buttons moved away from the close button** (new in this release)
+**Removed the grey border around live views and event pop-ups**
+- A clipped shadow left a grey strip around the window, most visible on light backgrounds. Both views now have clean edges and keep their rounded corners, size and position.
+
+### Earlier in this fork
+
+**Home Assistant buttons moved away from the close button**
 - On pop-ups and the single-camera live view, the buttons sat just under the close button, so a click meant to close the pop-up could open the gate. They now sit at the bottom right, with the detection on the left.
 - Live view grid tiles already had them at the bottom right, so every view now matches.
 - A long detection or zone list wraps before it reaches the buttons.
-
-### Earlier in this fork
 
 **Home Assistant buttons on pop-ups**
 - Put buttons on a camera's pop-up and on its live view tile that run a Home Assistant action, such as opening the gate the camera looks at.
